@@ -1,7 +1,7 @@
-// Messaggi nuovi: calcolati SOLO su questo dispositivo (localStorage), senza dire niente a WhatsApp.
-// «Nuovo» = l'ultimo messaggio della chat è di un'altra persona ed è arrivato dopo l'ultima volta che hai aperto
-// quella chat in HUB. Al primo avvio vale come «già visto» tutto quello che c'è (niente 150 pallini).
-// I messaggi letti sul telefono qui restano «nuovi» finché non apri la chat in HUB, oppure finché non rispondi.
+// Messaggi nuovi: «nuovo» = l'ultimo messaggio è di un'altra persona, arrivato dopo l'ultima volta che hai
+// aperto quella chat in HUB, E per WhatsApp è ancora non letto (se l'hai letto sul telefono, qui risulta letto).
+// Aprire la chat in HUB la segna letta anche su WhatsApp (vedi waLetta). Al primo avvio vale come «già visto»
+// tutto quello che c'è (niente 150 pallini).
 import type { ChatBreve, Linea } from './wa';
 
 const CHIAVE = 'hub-visti-v1';
@@ -39,6 +39,7 @@ export function conInizio(v: Visti, linea: Linea, lista: ChatBreve[], ora = Date
 
 export function nuovo(v: Visti, linea: Linea, c: ChatBreve): boolean {
   if (c.daMe || !c.ts) return false;
+  if (c.nonLetti === 0) return false; // letta su WhatsApp (telefono o altro dispositivo)
   const visto = v.chat[linea + '|' + c.jid] ?? v.inizio[linea] ?? Infinity;
   return c.ts > visto;
 }

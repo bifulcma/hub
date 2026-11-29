@@ -3,7 +3,7 @@ import { provaPonte } from './ponte';
 import { avatar } from './avatar';
 import { caricaVisti, conInizio, nuovo, quantiNuovi, salvaVisti, segnaVisto, type Visti } from './nuovi';
 import { chiaveInByte, dimensione, indirizzoAllegato, waChiaveNotifiche, waNotifiche, type Messaggio, type PrefNotifiche } from './wa';
-import { chiediIA, contesto, iaPronta, collegaDalMini, leggiCollegamento, leggiCollegamentoDaTesto, nomeIA, paginaCollega, usaNemotron, waChat, waChats, waConfigurato, waInvia, waSalute, waScollega, type ChatBreve, type Conversazione, type Linea } from './wa';
+import { chiediIA, contesto, iaPronta, collegaDalMini, leggiCollegamento, leggiCollegamentoDaTesto, nomeIA, paginaCollega, usaNemotron, waChat, waChats, waConfigurato, waInvia, waLetta, waSalute, waScollega, type ChatBreve, type Conversazione, type Linea } from './wa';
 import {
   AZIONI,
   erroreSemplice,
@@ -252,6 +252,7 @@ function Chat({ stato, setStato, avvisa, demo, apri, visti, riporta, segna }: {
   const [lavoro, setLavoro] = useState(false);
   const ctrl = useRef<AbortController | null>(null);
   const jidAperto = useRef<string>('');
+  const lettaFino = useRef<Record<string, number>>({}); // fin dove abbiamo già detto «letto» a WhatsApp
   const profilo = stato.profili[stato.attivo];
 
   const aggiornaLista = async () => {
@@ -283,6 +284,12 @@ function Chat({ stato, setStato, avvisa, demo, apri, visti, riporta, segna }: {
         setAperta(c);
         const ultimo = c.messaggi.reduce((m, x) => Math.max(m, x.ts), 0);
         if (ultimo) segna(linea, jid, ultimo); // la stai guardando: già vista
+        // Arrivato qualcosa mentre la guardi: letto anche su WhatsApp.
+        const daAltri = c.messaggi.filter((x) => !x.daMe).reduce((m, x) => Math.max(m, x.ts), 0);
+        if (daAltri > (lettaFino.current[jid] || 0)) {
+          lettaFino.current[jid] = daAltri;
+          waLetta(imp, jid, linea).catch(() => {});
+        }
       }
     } catch (e) {
       setErrore(e instanceof Error ? e.message : String(e));
@@ -329,6 +336,9 @@ function Chat({ stato, setStato, avvisa, demo, apri, visti, riporta, segna }: {
 
   const apriChat = (c: ChatBreve) => {
     segna(linea, c.jid, c.ts);
+    lettaFino.current[c.jid] = c.ts;
+    waLetta(imp, c.jid, linea).catch(() => {}); // letta anche sul telefono
+    setLista((l) => l.map((x) => (x.jid === c.jid ? { ...x, nonLetti: 0 } : x)));
     jidAperto.current = c.jid;
     setAperta({ jid: c.jid, nome: c.nome, messaggi: [] });
     setRisposte([]);

@@ -10,6 +10,8 @@ export interface ChatBreve {
   daMe: boolean;
   ts: number;
   gruppo?: boolean;
+  /** Messaggi non letti secondo WhatsApp (letti sul telefono = 0). Manca con un hub-wa vecchio. */
+  nonLetti?: number;
 }
 export interface Allegato {
   tipo: 'foto' | 'documento';
@@ -102,6 +104,9 @@ export const waChat = (i: Impostazioni, jid: string, linea: Linea = 'personale',
   chiama<Conversazione>(i, conLinea('/chat?jid=' + encodeURIComponent(jid), linea), { signal, fetchFn });
 export const waInvia = (i: Impostazioni, jid: string, testo: string, linea: Linea = 'personale', fetchFn?: typeof fetch) =>
   chiama<{ ok: boolean }>(i, '/send', { metodo: 'POST', corpo: { jid, testo, linea }, fetchFn });
+/** Chat aperta in HUB: risulta letta anche su WhatsApp (telefono e altri dispositivi). */
+export const waLetta = (i: Impostazioni, jid: string, linea: Linea = 'personale', fetchFn?: typeof fetch) =>
+  chiama<{ ok: boolean }>(i, '/letta', { metodo: 'POST', corpo: { jid, linea }, fetchFn });
 /** Scollega davvero il numero dal Mini (sparisce anche da «Dispositivi collegati» sul telefono). */
 export const waScollega = (i: Impostazioni, linea: Linea, fetchFn?: typeof fetch) =>
   chiama<{ ok: boolean; stato: string }>(i, conLinea('/scollega', linea), { metodo: 'POST', fetchFn });

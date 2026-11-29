@@ -363,6 +363,11 @@ describe('avviso messaggi nuovi (solo sul dispositivo)', () => {
     expect(nuovo(v, 'business', c('a', 1500))).toBe(true);
     expect(nuovo({ inizio: {}, chat: {} }, 'business', c('a', 1500))).toBe(false); // linea mai vista: niente pallini
   });
+  it('letta sul telefono (nonLetti 0): in HUB non è più nuova', () => {
+    const v: Visti = { inizio: { personale: 1000 }, chat: {} };
+    expect(nuovo(v, 'personale', { ...c('a', 1500), nonLetti: 2 })).toBe(true);
+    expect(nuovo(v, 'personale', { ...c('a', 1500), nonLetti: 0 })).toBe(false);
+  });
 });
 
 import { chiaveInByte } from './wa';

@@ -143,6 +143,7 @@ async function avvia(L) {
     for (const k of contacts) imparaDaContatto(k);
     for (const m of messages) ricordaERisolvi(L, m);
     for (const ch of cs) {
+      if (typeof ch.unreadCount === 'number') L.mem.nonLettiIniziali(ch.id, ch.unreadCount);
       if (!ch.name) continue;
       if (String(ch.id).endsWith('@g.us')) L.mem.nomeGruppo(ch.id, ch.name);
       else imparaDaContatto({ id: ch.id, notify: ch.name });
@@ -156,13 +157,25 @@ async function avvia(L) {
   sock.ev.on('groups.update', nomiGruppi);
   sock.ev.on('chats.upsert', nomiGruppi);
   sock.ev.on('chats.update', nomiGruppi);
+  // Letti/non letti: quando leggi sul telefono (o «segna come non letta»), WhatsApp lo dice qui.
+  // I numeri positivi sono solo «+1 per messaggio arrivato»: quelli li contiamo noi in messages.upsert.
+  sock.ev.on('chats.update', (lista) => {
+    for (const ch of lista || []) if (typeof ch.unreadCount === 'number' && ch.unreadCount <= 0) L.mem.nonLettiDaWhatsApp(ch.id, ch.unreadCount);
+  });
+  // Ricevuta «letto» da un mio dispositivo per un messaggio arrivato (stato 4 = letto, 5 = ascoltato).
+  sock.ev.on('messages.update', (lista) => {
+    for (const { key, update } of lista || []) if (key && !key.fromMe && Number(update?.status) >= 4) L.mem.lettoFinoA(key.remoteJid, key.id);
+  });
   sock.ev.on('lid-mapping.update', (x) => {
     for (const { lid, pn } of Array.isArray(x) ? x : [x]) imparaLid(lid, pn);
   });
   sock.ev.on('messages.upsert', ({ messages, type }) => {
     for (const m of messages) {
       const jid = ricordaERisolvi(L, m);
-      if (type === 'notify' && jid && !m.key?.fromMe) avvisaNuovo(L, jid, m);
+      if (type === 'notify' && jid && !m.key?.fromMe) {
+        L.mem.arrivato(m);
+        avvisaNuovo(L, jid, m);
+      }
     }
   });
 }
@@ -463,7 +476,7 @@ const server = http.createServer(async (req, res) => {
           const u = c.messaggi[c.messaggi.length - 1];
           const gr = c.jid.endsWith('@g.us');
           const chi = gr && u && !u.daMe ? L.mem.nomePersona(u.autore, u.autoreNome) + ': ' : '';
-          return { jid: c.jid, nome: L.mem.nomeDi(c), ultimo: (chi + (u?.testo || '')).slice(0, 120), daMe: !!u?.daMe, ts: c.ts, ...(gr ? { gruppo: true } : {}) };
+          return { jid: c.jid, nome: L.mem.nomeDi(c), ultimo: (chi + (u?.testo || '')).slice(0, 120), daMe: !!u?.daMe, ts: c.ts, nonLetti: c.nonLetti || 0, ...(gr ? { gruppo: true } : {}) };
         });
       return invia(res, 200, { stato: L.stato, chats: lista });
     }
@@ -479,6 +492,27 @@ const server = http.createServer(async (req, res) => {
         return x;
       });
       return invia(res, 200, { jid: c.jid, nome: L.mem.nomeDi(c), messaggi, ...(gr ? { gruppo: true } : {}) });
+    }
+    // Chat aperta in HUB: letta anche su WhatsApp (telefono e altri dispositivi), come aprirla sul telefono.
+    if (p === '/letta' && req.method === 'POST') {
+      const b = await corpo(req);
+      const Ll = linee[lineaDa(b.linea || url.searchParams.get('linea'))];
+      const r = Ll.mem.letta(String(b.jid || ''));
+      if (!r) return invia(res, 404, { error: 'Chat non trovata' });
+      // Se HUB non sa di messaggi non letti, la prima apertura (per avvio del servizio) lo dice comunque a WhatsApp.
+      Ll.sincroFatte = Ll.sincroFatte || new Set();
+      if (!r.eraNonLetta && Ll.sincroFatte.has(r.jid)) return invia(res, 200, { ok: true, gia: true });
+      if (!Ll.sock || Ll.stato !== 'collegato') return invia(res, 200, { ok: true, soloHub: true });
+      Ll.sincroFatte.add(r.jid);
+      const esito = { ricevute: false, sincro: false };
+      try {
+        if (r.chiavi.length) { await Ll.sock.readMessages(r.chiavi); esito.ricevute = true; }
+      } catch (e) { log('letta ' + Ll.id + ': ricevute non riuscite ' + (e?.message || e)); }
+      try {
+        if (r.ultimo) { await Ll.sock.chatModify({ markRead: true, lastMessages: [r.ultimo] }, r.jid); esito.sincro = true; }
+      } catch (e) { log('letta ' + Ll.id + ': sincronizzazione non riuscita ' + (e?.message || e)); }
+      log('chat segnata letta ' + Ll.id + ' ' + JSON.stringify(esito)); // niente nomi né contenuti
+      return invia(res, 200, { ok: true, ...esito });
     }
     if (p === '/ai' && req.method === 'POST') {
       const b = await corpo(req);

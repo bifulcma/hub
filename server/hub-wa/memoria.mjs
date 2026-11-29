@@ -95,6 +95,10 @@ export function creaMemoria() {
     if (c.messaggi.length > MAX_MSG) togli(c.messaggi.splice(0, c.messaggi.length - MAX_MSG));
     if (!c.nome && vecchia.nome) c.nome = vecchia.nome;
     c.ts = Math.max(c.ts, vecchia.ts);
+    if (vecchia.nonLetti) {
+      c.daLeggere = [...(c.daLeggere || []), ...(vecchia.daLeggere || [])].sort((a, b) => a.ts - b.ts).slice(-MAX_MSG);
+      c.nonLetti = (c.nonLetti || 0) + vecchia.nonLetti;
+    }
   }
   const nomeDa = (mappa, j) => mappa.get(j) || [...lidPn].filter(([, pn]) => pn === j).map(([lid]) => mappa.get(lid)).find(Boolean) || '';
 
@@ -157,6 +161,8 @@ export function creaMemoria() {
     }
     if (!k.fromMe && m.pushName && !inGruppo) c.nome = m.pushName;
     if (c.messaggi.some((x) => x.id === k.id)) return jid;
+    // Hai scritto tu (da HUB o dal telefono): la chat è letta, come fa WhatsApp.
+    if (k.fromMe) lettaQui(c);
     const allegato = allegatoDi(m);
     c.messaggi.push({
       id: k.id, daMe: !!k.fromMe, testo: testo.slice(0, 4000), ts,
@@ -175,6 +181,69 @@ export function creaMemoria() {
       }
     }
     return jid;
+  }
+
+  // ---------------------------------------------------------------- Letti / non letti (stessi di WhatsApp)
+  // c.nonLetti = quanti messaggi non letti; c.daLeggere = chiavi dei messaggi arrivati e non letti
+  // (servono per dire a WhatsApp «letti» quando apri la chat in HUB).
+  function lettaQui(c) {
+    c.nonLetti = 0;
+    c.daLeggere = [];
+  }
+  /** Messaggio appena arrivato da un'altra persona: conta come non letto. */
+  function arrivato(m) {
+    const k = m?.key || {};
+    if (k.fromMe) return;
+    const c = chats.get(jidChat(k.remoteJid));
+    if (!c || !c.messaggi.some((x) => x.id === k.id)) return;
+    c.daLeggere = c.daLeggere || [];
+    if (c.daLeggere.some((x) => x.key.id === k.id)) return;
+    const ts = Number(m.messageTimestamp?.low ?? m.messageTimestamp ?? Date.now() / 1000);
+    c.daLeggere.push({ key: { remoteJid: k.remoteJid, id: k.id, fromMe: false, ...(k.participant ? { participant: k.participant } : {}) }, ts });
+    if (c.daLeggere.length > MAX_MSG) c.daLeggere.splice(0, c.daLeggere.length - MAX_MSG);
+    c.nonLetti = (c.nonLetti || 0) + 1;
+  }
+  /** Aperta in HUB: azzera e restituisce cosa dire a WhatsApp (chiavi + ultimo messaggio). */
+  function letta(jid) {
+    const c = chats.get(jidChat(jid));
+    if (!c) return null;
+    const chiavi = (c.daLeggere || []).map((x) => x.key);
+    const u = c.messaggi[c.messaggi.length - 1];
+    const ultimo = u ? { key: { remoteJid: c.jid, id: u.id, fromMe: !!u.daMe, ...(u.autore && !u.daMe ? { participant: u.autore } : {}) }, messageTimestamp: Math.floor(u.ts / 1000) } : null;
+    const eraNonLetta = (c.nonLetti || 0) > 0;
+    lettaQui(c);
+    return { jid: c.jid, chiavi, ultimo, eraNonLetta };
+  }
+  /** WhatsApp dice (dal telefono o da un altro dispositivo) quanti non letti ha la chat: 0 = letta, -1 = «segna come non letta». */
+  function nonLettiDaWhatsApp(jid, n) {
+    if (typeof n !== 'number') return;
+    const c = chats.get(jidChat(jid));
+    if (!c) return;
+    if (n === 0) lettaQui(c);
+    else if (n < 0) c.nonLetti = Math.max(1, c.nonLetti || 0);
+  }
+  /** Fotografia iniziale (storico): quanti non letti ha ogni chat sul telefono. */
+  function nonLettiIniziali(jid, n) {
+    if (typeof n !== 'number' || n < 0) return;
+    const c = chats.get(jidChat(jid));
+    if (!c) return;
+    if (n === 0) lettaQui(c);
+    else c.nonLetti = Math.max(n, (c.daLeggere || []).length);
+  }
+  /** Ricevuta «letto» da un mio dispositivo per un messaggio arrivato: letti lui e quelli prima. */
+  function lettoFinoA(jid, id) {
+    const c = chats.get(jidChat(jid));
+    if (!c || !(c.nonLetti > 0)) return;
+    const lista = c.daLeggere || [];
+    const i = lista.findIndex((x) => x.key.id === id);
+    if (i < 0) {
+      // messaggio non in lista: se è l'ultimo arrivato, la chat è tutta letta
+      const u = c.messaggi.filter((x) => !x.daMe).pop();
+      if (u && u.id === id) lettaQui(c);
+      return;
+    }
+    lista.splice(0, i + 1);
+    c.nonLetti = lista.length;
   }
 
   /** Il messaggio originale di un allegato, solo se è ancora nella chat indicata. */
@@ -201,8 +270,12 @@ export function creaMemoria() {
       if (!v?.jid || !Array.isArray(v.messaggi)) continue;
       const jid = jidChat(v.jid);
       const c = chats.get(jid);
-      if (!c) chats.set(jid, { jid, nome: v.nome || '', messaggi: v.messaggi.slice(-MAX_MSG), ts: v.ts || 0 });
+      if (!c) chats.set(jid, { jid, nome: v.nome || '', messaggi: v.messaggi.slice(-MAX_MSG), ts: v.ts || 0, nonLetti: Number(v.nonLetti) || 0, daLeggere: Array.isArray(v.daLeggere) ? v.daLeggere.slice(-MAX_MSG) : [] });
       else {
+        if (!c.nonLetti && v.nonLetti) {
+          c.nonLetti = Number(v.nonLetti) || 0;
+          c.daLeggere = Array.isArray(v.daLeggere) ? v.daLeggere.slice(-MAX_MSG) : [];
+        }
         for (const m of v.messaggi) if (!c.messaggi.some((x) => x.id === m.id)) c.messaggi.push(m);
         c.messaggi.sort((a, b) => a.ts - b.ts);
         if (c.messaggi.length > MAX_MSG) togli(c.messaggi.splice(0, c.messaggi.length - MAX_MSG));
@@ -216,6 +289,7 @@ export function creaMemoria() {
 
   return {
     chats, jidChat, imparaLid, imparaDaContatto, ricorda, nomeDi, nomePersona, nomeGruppo, grezzo, esporta, importa,
+    arrivato, letta, nonLettiDaWhatsApp, nonLettiIniziali, lettoFinoA,
     nomiInRubrica: () => rubrica.size,
     senzaNome: () => [...chats.values()].filter((c) => !gruppo(c.jid) && !nomeDa(rubrica, c.jid) && !c.nome && !nomeDa(notify, c.jid)).length,
     svuota: () => { chats.clear(); lidPn.clear(); rubrica.clear(); notify.clear(); grezzi.clear(); gruppi.clear(); },

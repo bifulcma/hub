@@ -182,3 +182,52 @@ describe('gruppi', () => {
     expect(nuova.nomeDi(nuova.chats.get(G))).toBe('Famiglia');
   });
 });
+
+describe('letti / non letti come su WhatsApp', () => {
+  it('arrivato conta, letta azzera e restituisce le chiavi per WhatsApp', () => {
+    const M = creaMemoria();
+    for (const id of ['m1', 'm2']) { const m = msg(id, PN, 'ciao'); M.ricorda(m); M.arrivato(m); }
+    const c = M.chats.get(PN);
+    expect(c.nonLetti).toBe(2);
+    const r = M.letta(PN);
+    expect(r.eraNonLetta).toBe(true);
+    expect(r.chiavi.map((k) => k.id)).toEqual(['m1', 'm2']);
+    expect(r.ultimo.key.id).toBe('m2');
+    expect(c.nonLetti).toBe(0);
+  });
+  it('letta sul telefono (unreadCount 0) → letta anche in HUB; -1 = segnata non letta', () => {
+    const M = creaMemoria();
+    const m = msg('m1', PN, 'ciao'); M.ricorda(m); M.arrivato(m);
+    M.nonLettiDaWhatsApp(PN, 0);
+    expect(M.chats.get(PN).nonLetti).toBe(0);
+    M.nonLettiDaWhatsApp(PN, -1);
+    expect(M.chats.get(PN).nonLetti).toBe(1);
+  });
+  it('ricevuta «letto» da un mio dispositivo: letti quel messaggio e quelli prima', () => {
+    const M = creaMemoria();
+    for (const id of ['m1', 'm2', 'm3']) { const m = msg(id, PN, 'x'); M.ricorda(m); M.arrivato(m); }
+    M.lettoFinoA(PN, 'm2');
+    expect(M.chats.get(PN).nonLetti).toBe(1);
+    M.lettoFinoA(PN, 'm3');
+    expect(M.chats.get(PN).nonLetti).toBe(0);
+  });
+  it('se rispondo io la chat è letta; il codice nascosto porta i non letti nella chat col numero', () => {
+    const M = creaMemoria();
+    const a = msg('m1', LID, 'x'); M.ricorda(a); M.arrivato(a);
+    M.imparaLid(LID, PN);
+    expect(M.chats.get(PN).nonLetti).toBe(1);
+    M.lettoFinoA(LID, 'm1');
+    expect(M.chats.get(PN).nonLetti).toBe(0);
+    const b = msg('m2', PN, 'y'); M.ricorda(b); M.arrivato(b);
+    M.ricorda(msg('m3', PN, 'risposta', { fromMe: true }));
+    expect(M.chats.get(PN).nonLetti).toBe(0);
+  });
+  it('i non letti passano al servizio nuovo durante un aggiornamento', () => {
+    const M = creaMemoria();
+    const m = msg('m1', PN, 'x'); M.ricorda(m); M.arrivato(m);
+    const N = creaMemoria();
+    N.importa(JSON.parse(JSON.stringify(M.esporta())));
+    expect(N.chats.get(PN).nonLetti).toBe(1);
+    expect(N.letta(PN).chiavi[0].id).toBe('m1');
+  });
+});
