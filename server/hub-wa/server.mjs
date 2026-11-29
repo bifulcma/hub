@@ -225,7 +225,7 @@ async function scollega(L) {
 // ------------------------------------------------------------------ IA locale (Nemotron sul Mac Studio)
 async function chiediIA(system, prompt, json) {
   const c = new AbortController();
-  const t = setTimeout(() => c.abort(), 120000);
+  const t = setTimeout(() => c.abort(), 55000); // sotto il minuto: oltre, il tunnel Tailscale chiude e HUB mostra un errore generico
   try {
     const r = await fetch(`${OLLAMA}/api/chat`, {
       method: 'POST',
@@ -239,11 +239,11 @@ async function chiediIA(system, prompt, json) {
         messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }],
       }),
     });
-    if (!r.ok) throw new Error('Nemotron sullo Studio ha risposto ' + r.status);
+    if (!r.ok) throw new Error('L’IA sul Mac Studio ha risposto ' + r.status);
     const d = await r.json();
     return (d.message?.content || '').replace(/<think>[\s\S]*?<\/think>/g, '').trim();
   } catch (e) {
-    if (e.name === 'AbortError') throw new Error('Nemotron ci mette troppo: riprova.');
+    if (e.name === 'AbortError') throw new Error('L’IA sul Mac Studio ci mette troppo (forse è occupata da altri lavori): riprova fra un minuto.');
     throw new Error(/fetch failed|ECONN|EHOST/i.test(e.message) ? 'Non raggiungo il Mac Studio: è acceso?' : e.message);
   } finally {
     clearTimeout(t);
