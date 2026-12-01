@@ -2,7 +2,7 @@
 // Tiene in MEMORIA (mai su disco) gli ultimi messaggi delle chat singole, propone risposte con
 // Nemotron LOCALE sul Mac Studio (Ollama) e manda un messaggio SOLO quando Marco tocca «Invia» in HUB.
 // Ascolta su 127.0.0.1; fuori casa si raggiunge solo via Tailscale Serve (https, tailnet).
-import { makeWASocket, useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion, jidNormalizedUser, downloadMediaMessage, BufferJSON } from '@whiskeysockets/baileys';
+import { makeWASocket, useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion, fetchLatestWaWebVersion, jidNormalizedUser, downloadMediaMessage, BufferJSON } from '@whiskeysockets/baileys';
 import { Boom } from '@hapi/boom';
 import pino from 'pino';
 import QRCode from 'qrcode';
@@ -66,13 +66,23 @@ for (const L of Object.values(LINEE)) {
 }
 // avvio | qr | collegato | scollegato | uscito | spento
 
+// Versione del client: prima quella vera di web.whatsapp.com (la lista del repo Baileys resta indietro
+// e WhatsApp la rifiuta con 405/428), poi quella del repo, poi quella interna.
 async function versione() {
-  try {
-    const r = await Promise.race([fetchLatestBaileysVersion(), new Promise((_, ko) => setTimeout(() => ko(new Error('timeout')), 10000))]);
-    return r.version;
-  } catch {
-    return undefined;
+  for (const prendi of [() => fetchLatestWaWebVersion({}), () => fetchLatestBaileysVersion()]) {
+    try {
+      const r = await Promise.race([prendi(), new Promise((_, ko) => setTimeout(() => ko(new Error('timeout')), 10000))]);
+      if (r?.version && r.isLatest !== false) return r.version;
+    } catch {}
   }
+  return undefined;
+}
+
+// Attesa prima di riprovare: 5 s, poi raddoppia a ogni errore di fila fino a 10 minuti (niente martellate).
+function attesa(L, motivo) {
+  if (motivo === 515) return 1000;
+  L.errori = (L.errori || 0) + 1;
+  return Math.min(5000 * 2 ** (L.errori - 1), 600000);
 }
 
 async function avvia(L) {
@@ -91,6 +101,7 @@ async function avvia(L) {
     getMessage: async () => ({ conversation: '' }),
   });
   L.sock = sock;
+  sock.versioneUsata = version ? version.join('.') : '';
   const { imparaLid, imparaDaContatto } = L.mem;
   sock.ev.on('creds.update', saveCreds);
   sock.ev.on('connection.update', (u) => {
@@ -102,9 +113,10 @@ async function avvia(L) {
     }
     if (u.connection === 'open') {
       L.stato = 'collegato';
+      L.errori = 0;
       L.qr = '';
       L.numero = (sock.user?.id || '').replace(/:.*@/, '@').replace(/@.*/, '');
-      log('collegato ' + L.id);
+      log('collegato ' + L.id + (sock.versioneUsata ? ' (versione ' + sock.versioneUsata + ')' : ''));
       if (L.daQr) {
         L.daQr = false;
         apriFinestra('QR inquadrato ' + L.id);
@@ -136,7 +148,9 @@ async function avvia(L) {
         return; // niente riprova a vuoto: si ricollega dalla pagina /collega
       }
       L.stato = 'scollegato';
-      setTimeout(() => avvia(L).catch((e) => log('avvio fallito ' + L.id + ' ' + e.message)), motivo === 515 ? 1000 : 5000);
+      const ms = attesa(L, motivo);
+      if (ms > 5000) log('riprovo ' + L.id + ' fra ' + Math.round(ms / 1000) + ' s');
+      setTimeout(() => avvia(L).catch((e) => log('avvio fallito ' + L.id + ' ' + e.message)), ms);
     }
   });
   sock.ev.on('messaging-history.set', ({ chats: cs = [], contacts = [], messages = [] }) => {
